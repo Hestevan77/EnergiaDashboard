@@ -73,5 +73,35 @@ class ImportNewCpeTest(unittest.TestCase):
             self.assertEqual(json.loads(source.read_text()), original)
 
 
+class InvoicePdfPathTest(unittest.TestCase):
+    def test_resolves_pdf_only_within_drive_root(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "energy"
+            pdf = root / "2026" / "November" / "bill.pdf"
+            pdf.parent.mkdir(parents=True)
+            pdf.write_bytes(b"%PDF-test")
+            self.assertEqual(server.resolve_invoice_pdf(str(pdf), root), pdf.resolve())
+
+    def test_rejects_paths_outside_drive_root(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "energy"
+            outside = Path(td) / "secret.pdf"
+            root.mkdir()
+            outside.write_bytes(b"%PDF-test")
+            with self.assertRaises(ValueError):
+                server.resolve_invoice_pdf(str(outside), root)
+
+    def test_rejects_non_pdf_and_missing_files(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "energy"
+            root.mkdir()
+            txt = root / "bill.txt"
+            txt.write_text("not a pdf")
+            with self.assertRaises(ValueError):
+                server.resolve_invoice_pdf(str(txt), root)
+            with self.assertRaises(ValueError):
+                server.resolve_invoice_pdf(str(root / "missing.pdf"), root)
+
+
 if __name__ == "__main__":
     unittest.main()

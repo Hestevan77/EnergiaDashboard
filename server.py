@@ -3,16 +3,28 @@
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from datetime import date
-import json, os, re, subprocess, tempfile, threading, urllib.request
-
+import json, os, re, shutil, subprocess, tempfile, threading, urllib.request
+from urllib.parse import parse_qs, urlsplit
 ROOT = Path(__file__).resolve().parent
 SOURCE = ROOT / 'data' / 'energy_bills.json'
 RCLONE_CONFIG = Path('/home/ubuntu/.config/rclone/rclone.conf')
 REMOTE = 'hermes-drive:'
+INVOICE_PDF_ROOT = Path('/home/ubuntu/hermes/drive/energy')
 OLLAMA_URL = 'http://127.0.0.1:11434/api/chat'
 OLLAMA_MODEL = 'gemma4:e2b'
 MONTHS = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro']
 UPDATE_LOCK = threading.Lock()
+
+
+def resolve_invoice_pdf(source_file, drive_root=INVOICE_PDF_ROOT):
+    root = Path(drive_root).resolve()
+    try:
+        candidate = Path(source_file).resolve(strict=True)
+    except OSError as exc:
+        raise ValueError('Ficheiro PDF inválido.') from exc
+    if not candidate.is_relative_to(root) or candidate.suffix.lower() != '.pdf' or not candidate.is_file():
+        raise ValueError('Ficheiro PDF inválido.')
+    return candidate
 
 
 def json_bytes(obj):
@@ -203,6 +215,26 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header('Content-Type','application/json; charset=utf-8'); self.send_header('Cache-Control','no-store')
         self.send_header('Content-Length',str(len(body))); self.end_headers(); self.wfile.write(body)
     def do_GET(self):
+        parsed = urlsplit(self.path)
+        if parsed.path == '/invoice-pdf':
+            try:
+                source_file = parse_qs(parsed.query).get('path', [''])[0]
+                dataset = json.loads(SOURCE.read_text(encoding='utf-8'))
+                allowed = {str(item.get('source_file', '')) for item in dataset.get('invoices', []) if isinstance(item, dict)}
+                if source_file not in allowed:
+                    raise ValueError('Ficheiro PDF não listado no dataset.')
+                pdf = resolve_invoice_pdf(source_file)
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/pdf')
+                self.send_header('Content-Disposition', 'inline; filename="' + pdf.name.replace('"', '') + '"')
+                self.send_header('X-Content-Type-Options', 'nosniff')
+                self.send_header('Content-Length', str(pdf.stat().st_size))
+                self.end_headers()
+                with pdf.open('rb') as stream:
+                    shutil.copyfileobj(stream, self.wfile)
+            except (ValueError, OSError):
+                self.send_json(404, {'status': 'error', 'message': 'Ficheiro PDF não encontrado.'})
+            return
         if self.path.split('?',1)[0] in ('/energy_bills.json','/api/data'):
             try: payload=SOURCE.read_bytes(); json.loads(payload)
             except Exception as exc: self.send_json(500,{'status':'error','message':f'Dataset indisponível ou inválido: {exc}'}); return
