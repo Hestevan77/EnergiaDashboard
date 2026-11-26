@@ -1,0 +1,15 @@
+# Python bytecode and test/tool caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+
+# Local runtime data contains invoice and customer identifiers; keep it local
+/data/energy_bills.json
+
+# Local secrets and environment-specific configuration
+.env
+.env.*
+!.env.example
+*.log
+*.tmp
